@@ -39,12 +39,25 @@ jobs:
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 .
           ./actionlint -color
 
+  local_check_scripts:
+    name: Test local-check scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Linux has sha256sum and GNU tools; the scripts must give the same
+      # digest there as on macOS.
+      - name: Run local-check/local-check-test.sh
+        run: local-check/local-check-test.sh
+
   # The direct-merge fallback in workflow-merge-pull-requests.yml is safe
-  # here only because this job needs lint: it runs after the checks passed.
+  # here only because this job needs the checks: it runs after they passed.
   merge_prs:
     name: Merge PR
     needs:
       - lint
+      - local_check_scripts
     if: ${{ github.event.pull_request.draft == false }}
     permissions:
       contents: write

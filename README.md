@@ -304,6 +304,53 @@ jobs:
       dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
 ```
 
+### `workflow-verify-local-check.yml`
+
+Lets a repository run its checks on the developer's machine instead of an expensive runner
+(macOS builds, AppleScript compiles). The developer runs the checks locally; on a pass,
+`local-check/local-check.sh` commits a record of it in `.ci/local-check.json`. This workflow only
+verifies that record on `ubuntu-latest`:
+
+- the record exists, has `"schema": 1` and `"result": "pass"`;
+- its `source_digest` equals the digest of the checked-out sources: a SHA-256 over every entry of
+  `git ls-tree -r -z --full-tree` (`<mode> <type> <id>\t<path>\n`), leaving out the record, so
+  committing the record does not change it. For a `pull_request` event the checkout is the merge
+  result, so a record made before the base branch moved on does not match.
+
+No inputs. Output: `tested-commit` (the commit the record says was checked).
+
+**Set up a caller repository:**
+
+1. Copy `local-check/source-digest.sh`, `local-check.sh`, `verify-local-check.sh` and
+   `local-check-test.sh` from the same tag into `scripts/local-check/`.
+2. Add Makefile targets (the command after `local-check.sh` is what runs; default `make check`):
+
+   ```make
+   local-check:
+   	scripts/local-check/local-check.sh make check
+   verify-local-check:
+   	scripts/local-check/verify-local-check.sh HEAD
+   ```
+
+3. Replace the expensive check job in the PR and push workflows:
+
+   ```yaml
+   jobs:
+     check:
+       name: Local check record
+       uses: vinitu/github-workflows/.github/workflows/workflow-verify-local-check.yml@v1.2.0
+   ```
+
+   Jobs that merge or tag keep `needs: [check]`.
+
+**Every change then goes:** commit the change, `make local-check` (refuses a dirty tree, writes
+the record only on a pass, keeps the log in the git directory), `git add .ci/local-check.json &&
+git commit`, push. If the base branch moves under an open pull request, merge it and run
+`make local-check` again.
+
+The record proves which sources were checked, not who checked them: it guards against a
+forgotten check, it is not a signature.
+
 ### `workflow-deploy-to-s3.yml`
 Syncs a directory to an S3 bucket with optional Cloudflare cache purge and SES notification.
 
