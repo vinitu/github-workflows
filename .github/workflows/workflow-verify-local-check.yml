@@ -1,0 +1,84 @@
+name: Verify local check record
+
+# Reusable: the checks of a caller repository run on the developer's machine
+# (local-check/local-check.sh, usually as `make local-check`), which commits a
+# record of the pass in .ci/local-check.json. This workflow only checks that
+# record on ubuntu-latest, so no macOS (or other costly) runner is needed:
+#   - the record exists, has schema 1 and result "pass";
+#   - its source_digest equals the digest of the checked-out tree.
+# For a pull_request event the checkout is the merge result, so a record made
+# before the base branch moved on does not match.
+#
+# The digest is a SHA-256 over "<mode> <type> <id>\t<path>\n" for every entry
+# of `git ls-tree -r -z --full-tree`, leaving out the record. It must stay in
+# step with local-check/source-digest.sh.
+
+on:
+  workflow_call:
+    outputs:
+      tested-commit:
+        description: The commit the record says was checked.
+        value: ${{ jobs.verify.outputs.tested-commit }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify .ci/local-check.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tested-commit: ${{ steps.verify.outputs.tested_commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify the record against the sources
+        id: verify
+        shell: python3 {0}
+        run: |
+          import hashlib, json, os, subprocess, sys
+
+          RECORD = ".ci/local-check.json"
+          HINT = ("Run 'make local-check' (local-check/local-check.sh) on the final "
+                  f"commit and commit {RECORD}.")
+
+          def fail(message):
+              print(f"::error title=Local check record::{message} {HINT}")
+              sys.exit(1)
+
+          listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+                                   check=True, capture_output=True).stdout
+          digest = hashlib.sha256()
+          for entry in listing.split(b"\0"):
+              if not entry or entry.split(b"\t", 1)[1] == RECORD.encode():
+                  continue
+              digest.update(entry + b"\n")
+          expected = "sha256:" + digest.hexdigest()
+
+          try:
+              with open(RECORD, encoding="utf-8") as f:
+                  record = json.load(f)
+          except FileNotFoundError:
+              fail(f"There is no {RECORD}.")
+          except ValueError as error:
+              fail(f"{RECORD} is not JSON ({error}).")
+
+          problems = []
+          if record.get("schema") != 1:
+              problems.append(f"schema is {record.get('schema')!r}, expected 1")
+          if record.get("result") != "pass":
+              problems.append(f"result is {record.get('result')!r}, expected 'pass'")
+          if record.get("source_digest") != expected:
+              problems.append("the sources changed after the check: record "
+                              f"{record.get('source_digest')}, sources {expected}")
+          if problems:
+              fail("; ".join(problems) + ".")
+
+          tested = str(record.get("tested_commit", ""))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tested_commit={tested}\n")
+          print(f"OK: '{record.get('command')}' passed on {record.get('os', record.get('macos', '?'))} "
+                f"({record.get('arch', '?')}) at {record.get('checked_at')}, tested at {tested[:7]}; "
+                f"sources {expected}.")
