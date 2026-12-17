@@ -270,6 +270,9 @@ creates no tag and no release.
 - `ref` (default empty): commit, tag or branch to build. Empty means the caller's `github.sha`.
 - `qemu` (default `false`): set up QEMU. Turn it on only when the Dockerfile has `RUN` steps and
   builds for a foreign architecture; a Dockerfile with `COPY` and `ENTRYPOINT` only needs none.
+- `build-args` (default empty): Docker build arguments, one `KEY=VALUE` per line, passed to
+  `docker/build-push-action` as its `build-args`. Use it to bake the release into the binary, e.g.
+  `VERSION=${{ needs.create-tag.outputs.new-tag }}` with `ARG VERSION` in the Dockerfile.
 
 **Secrets**
 - `dockerhub_username` (optional): Docker Hub user name.
@@ -298,6 +301,8 @@ jobs:
       image-name: my-app
       tag: ${{ needs.create-tag.outputs.new-tag }}
       ref: ${{ github.sha }}
+      build-args: |
+        VERSION=${{ needs.create-tag.outputs.new-tag }}
       dockerhub-namespace: ${{ vars.DOCKERHUB_NAMESPACE }}
     secrets:
       dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
